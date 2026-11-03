@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { SmsService } from './sms.service';
 import { SmsLog } from './entities/sms-log.entity';
 import { User } from '../users/entities/user.entity';
+import { SmsQuotaService } from './sms-quota.service';
 
 describe('SmsService', () => {
   let service: SmsService;
@@ -17,6 +18,13 @@ describe('SmsService', () => {
 
   const mockUserRepository = {
     createQueryBuilder: jest.fn(),
+  };
+
+  const mockSmsQuotaService = {
+    calculateSmsParts: jest.fn().mockReturnValue({ parts: 1, isUnicode: false }),
+    checkQuota: jest.fn().mockResolvedValue({ id: 'test-quota-id', balance: 100 }),
+    deductQuota: jest.fn().mockResolvedValue({ id: 'test-quota-id', balance: 99 }),
+    refundQuota: jest.fn().mockResolvedValue({ id: 'test-quota-id', balance: 100 }),
   };
 
   const mockConfigService = {
@@ -44,6 +52,10 @@ describe('SmsService', () => {
         {
           provide: getRepositoryToken(User),
           useValue: mockUserRepository,
+        },
+        {
+          provide: SmsQuotaService,
+          useValue: mockSmsQuotaService,
         },
       ],
     }).compile();
@@ -74,6 +86,7 @@ describe('SmsService', () => {
           { provide: ConfigService, useValue: directMockConfig },
           { provide: getRepositoryToken(SmsLog), useValue: mockSmsLogRepository },
           { provide: getRepositoryToken(User), useValue: mockUserRepository },
+          { provide: SmsQuotaService, useValue: mockSmsQuotaService },
         ],
       }).compile();
 

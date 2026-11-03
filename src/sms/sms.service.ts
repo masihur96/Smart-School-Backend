@@ -13,6 +13,7 @@ import { SendSmsDto } from './dto/send-sms.dto';
 import { SendTargetedSmsDto } from './dto/send-targeted-sms.dto';
 import { FilterSmsLogsDto } from './dto/filter-sms-logs.dto';
 import { User, UserRole } from '../users/entities/user.entity';
+import { SmsQuotaService } from './sms-quota.service';
 
 export const CLOUDFLARE_PROXY_URL = 'https://sms-api-proxy.masihur96.workers.dev';
 
@@ -30,6 +31,7 @@ export class SmsService {
     private readonly smsLogRepository: Repository<SmsLog>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    private readonly smsQuotaService: SmsQuotaService,
   ) {
     let resolvedUrl =
       this.configService.get<string>('SMS_API_BASE_URL') ||
@@ -202,6 +204,15 @@ export class SmsService {
     const schoolId = currentUser?.schoolId || null;
     const sentById = currentUser?.id || currentUser?.userId || null;
 
+    // Calculate message parts and required credits
+    const { parts } = this.smsQuotaService.calculateSmsParts(sendSmsDto.message);
+    const requiredCredits = sanitizedNumbers.length * parts;
+
+    // Quota validation for school accounts
+    if (schoolId) {
+      await this.smsQuotaService.checkQuota(schoolId, requiredCredits);
+    }
+
     // Create pending log entry
     const log = this.smsLogRepository.create({
       schoolId,
@@ -209,6 +220,8 @@ export class SmsService {
       campaignName: sendSmsDto.campaignName || 'Direct SMS Campaign',
       targetAudience: SmsTargetAudience.DIRECT,
       recipientCount: sanitizedNumbers.length,
+      smsParts: parts,
+      creditsDeducted: schoolId ? requiredCredits : 0,
       recipients: sanitizedNumbers,
       message: sendSmsDto.message,
       status: SmsStatus.PENDING,
@@ -216,18 +229,56 @@ export class SmsService {
     });
     await this.smsLogRepository.save(log);
 
+    // Atomically deduct quota if school
+    if (schoolId) {
+      await this.smsQuotaService.deductQuota(
+        schoolId,
+        requiredCredits,
+        log.id,
+        sendSmsDto.campaignName || 'Direct SMS Campaign',
+        sentById,
+      );
+    }
+
     // Dispatch to gateway
-    const result = await this.dispatchToGateway(
-      senderId,
-      sanitizedNumbers,
-      sendSmsDto.message,
-    );
+    let result: any;
+    try {
+      result = await this.dispatchToGateway(
+        senderId,
+        sanitizedNumbers,
+        sendSmsDto.message,
+      );
+    } catch (err: any) {
+      if (schoolId) {
+        await this.smsQuotaService.refundQuota(
+          schoolId,
+          requiredCredits,
+          log.id,
+          `Gateway dispatch exception: ${err.message}`,
+        );
+      }
+      log.status = SmsStatus.FAILED;
+      log.errorMessage = err.message;
+      log.creditsDeducted = 0;
+      await this.smsLogRepository.save(log);
+      throw err;
+    }
 
     const isSuccess =
       result.ok &&
       (result.data?.code === 1000 ||
         result.data?.status === 'processing' ||
         result.data?.status === 'success');
+
+    if (!isSuccess && schoolId) {
+      await this.smsQuotaService.refundQuota(
+        schoolId,
+        requiredCredits,
+        log.id,
+        `Gateway error: ${result.data?.message || 'Dispatch rejected'}`,
+      );
+      log.creditsDeducted = 0;
+    }
 
     log.status = isSuccess ? SmsStatus.PROCESSING : SmsStatus.FAILED;
     log.batchId = result.data?.batch_id ? String(result.data.batch_id) : null;
@@ -248,6 +299,8 @@ export class SmsService {
       batchId: log.batchId,
       messageId: log.messageId,
       recipientCount: sanitizedNumbers.length,
+      smsParts: parts,
+      creditsDeducted: log.creditsDeducted,
       gatewayResponse: result.data,
     };
   }
@@ -348,6 +401,15 @@ export class SmsService {
 
     const senderId = dto.senderId?.trim() || this.defaultSenderId;
 
+    // Calculate message parts and required credits
+    const { parts } = this.smsQuotaService.calculateSmsParts(dto.message);
+    const requiredCredits = sanitizedNumbers.length * parts;
+
+    // Quota validation for school accounts
+    if (schoolId) {
+      await this.smsQuotaService.checkQuota(schoolId, requiredCredits);
+    }
+
     // Create log
     const log = this.smsLogRepository.create({
       schoolId,
@@ -358,6 +420,8 @@ export class SmsService {
       classId: dto.classId || null,
       sectionId: dto.sectionId || null,
       recipientCount: sanitizedNumbers.length,
+      smsParts: parts,
+      creditsDeducted: schoolId ? requiredCredits : 0,
       recipients: sanitizedNumbers,
       message: dto.message,
       status: SmsStatus.PENDING,
@@ -365,18 +429,56 @@ export class SmsService {
     });
     await this.smsLogRepository.save(log);
 
+    // Atomically deduct quota if school
+    if (schoolId) {
+      await this.smsQuotaService.deductQuota(
+        schoolId,
+        requiredCredits,
+        log.id,
+        log.campaignName,
+        sentById,
+      );
+    }
+
     // Dispatch
-    const result = await this.dispatchToGateway(
-      senderId,
-      sanitizedNumbers,
-      dto.message,
-    );
+    let result: any;
+    try {
+      result = await this.dispatchToGateway(
+        senderId,
+        sanitizedNumbers,
+        dto.message,
+      );
+    } catch (err: any) {
+      if (schoolId) {
+        await this.smsQuotaService.refundQuota(
+          schoolId,
+          requiredCredits,
+          log.id,
+          `Gateway dispatch exception: ${err.message}`,
+        );
+      }
+      log.status = SmsStatus.FAILED;
+      log.errorMessage = err.message;
+      log.creditsDeducted = 0;
+      await this.smsLogRepository.save(log);
+      throw err;
+    }
 
     const isSuccess =
       result.ok &&
       (result.data?.code === 1000 ||
         result.data?.status === 'processing' ||
         result.data?.status === 'success');
+
+    if (!isSuccess && schoolId) {
+      await this.smsQuotaService.refundQuota(
+        schoolId,
+        requiredCredits,
+        log.id,
+        `Gateway error: ${result.data?.message || 'Dispatch rejected'}`,
+      );
+      log.creditsDeducted = 0;
+    }
 
     log.status = isSuccess ? SmsStatus.PROCESSING : SmsStatus.FAILED;
     log.batchId = result.data?.batch_id ? String(result.data.batch_id) : null;
@@ -398,6 +500,8 @@ export class SmsService {
       messageId: log.messageId,
       targetAudience: dto.targetAudience,
       recipientCount: sanitizedNumbers.length,
+      smsParts: parts,
+      creditsDeducted: log.creditsDeducted,
       gatewayResponse: result.data,
     };
   }

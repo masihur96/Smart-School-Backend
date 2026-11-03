@@ -25,6 +25,13 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { JwtAuthGuard } from '../auth/jwt/jwt.guard';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { AdjustQuotaDto } from '../sms/dto/adjust-quota.dto';
+import { CreateSmsPackageDto } from '../sms/dto/create-sms-package.dto';
+import { UpdateSmsPackageDto } from '../sms/dto/update-sms-package.dto';
+import { QuerySmsTransactionsDto } from '../sms/dto/query-sms-transactions.dto';
+import { QuerySmsPurchasesDto } from '../sms/dto/query-sms-purchases.dto';
+import { SmsPurchaseStatus } from '../sms/entities/sms-purchase.entity';
 
 @ApiTags('Superadmin')
 @ApiBearerAuth('bearer')
@@ -185,5 +192,104 @@ export class SuperadminController {
   @ApiOperation({ summary: 'Restore a soft-deleted attendance record' })
   async restoreAttendance(@Param('id') id: string) {
     return await this.superadminService.restoreAttendance(id);
+  }
+
+  // ─── Bulk SMS Management ─────────────────────────────────────
+  @Get('sms/overview')
+  @ApiOperation({ summary: 'Get global SMS statistics and gateway live balance' })
+  async getSmsOverview() {
+    return await this.superadminService.getSmsOverview();
+  }
+
+  @Get('sms/schools')
+  @ApiOperation({ summary: 'Get all schools SMS quotas, balances, and usage metrics' })
+  async getAllSchoolsSmsQuota(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 20,
+    @Query('search') search?: string,
+  ) {
+    return await this.superadminService.getAllSchoolsSmsQuota(page, limit, search);
+  }
+
+  @Get('sms/schools/:schoolId')
+  @ApiOperation({ summary: 'Get single school SMS quota profile, limits, and transactions' })
+  async getSchoolSmsDetail(@Param('schoolId') schoolId: string) {
+    return await this.superadminService.getSchoolSmsDetail(schoolId);
+  }
+
+  @Post('sms/schools/:schoolId/adjust-quota')
+  @ApiOperation({ summary: 'Manually allocate or deduct SMS quota for a school' })
+  async adjustSchoolSmsQuota(
+    @Param('schoolId') schoolId: string,
+    @Body() dto: AdjustQuotaDto,
+    @CurrentUser() user: any,
+  ) {
+    return await this.superadminService.adjustSchoolSmsQuota(
+      schoolId,
+      dto,
+      user?.id || user?.userId,
+    );
+  }
+
+  @Patch('sms/schools/:schoolId/toggle-status')
+  @ApiOperation({ summary: 'Enable or disable SMS sending capability for a school' })
+  async toggleSchoolSmsStatus(
+    @Param('schoolId') schoolId: string,
+    @Body('isEnabled') isEnabled: boolean,
+  ) {
+    return await this.superadminService.toggleSchoolSmsStatus(schoolId, isEnabled);
+  }
+
+  @Get('sms/transactions')
+  @ApiOperation({ summary: 'Get global SMS quota transactions and usage audit log' })
+  async getSmsTransactions(@Query() query: QuerySmsTransactionsDto) {
+    return await this.superadminService.getSmsTransactions(query);
+  }
+
+  @Get('sms/packages')
+  @ApiOperation({ summary: 'Get all SMS packages (including inactive bundles)' })
+  async getSmsPackages() {
+    return await this.superadminService.getSmsPackages();
+  }
+
+  @Post('sms/packages')
+  @ApiOperation({ summary: 'Create a new SMS pricing package' })
+  async createSmsPackage(@Body() dto: CreateSmsPackageDto) {
+    return await this.superadminService.createSmsPackage(dto);
+  }
+
+  @Put('sms/packages/:id')
+  @ApiOperation({ summary: 'Update an existing SMS package' })
+  async updateSmsPackage(
+    @Param('id') id: string,
+    @Body() dto: UpdateSmsPackageDto,
+  ) {
+    return await this.superadminService.updateSmsPackage(id, dto);
+  }
+
+  @Delete('sms/packages/:id')
+  @ApiOperation({ summary: 'Delete an SMS package' })
+  async deleteSmsPackage(@Param('id') id: string) {
+    return await this.superadminService.deleteSmsPackage(id);
+  }
+
+  @Get('sms/purchases')
+  @ApiOperation({ summary: 'Get all school SMS purchase orders and history' })
+  async getSmsPurchases(@Query() query: QuerySmsPurchasesDto) {
+    return await this.superadminService.getSmsPurchases(query);
+  }
+
+  @Patch('sms/purchases/:id/status')
+  @ApiOperation({ summary: 'Update or approve an SMS purchase order status' })
+  async updateSmsPurchaseStatus(
+    @Param('id') id: string,
+    @Body('status') status: SmsPurchaseStatus,
+    @CurrentUser() user: any,
+  ) {
+    return await this.superadminService.updateSmsPurchaseStatus(
+      id,
+      status,
+      user?.id || user?.userId,
+    );
   }
 }

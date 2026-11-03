@@ -55,6 +55,12 @@ export class SmsLog {
   @Column({ type: 'int', default: 1 })
   recipientCount: number;
 
+  @Column({ type: 'int', default: 1 })
+  smsParts: number;
+
+  @Column({ type: 'int', default: 1 })
+  creditsDeducted: number;
+
   @Column({ type: 'text', array: true, default: '{}' })
   recipients: string[];
 

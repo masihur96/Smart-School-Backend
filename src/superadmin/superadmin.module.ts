@@ -11,6 +11,7 @@ import { Subject } from '../subjects/entities/subject.entity';
 import { Section } from '../sections/entities/section.entity';
 import { Homework } from '../homework/entities/homework.entity';
 import { Attendance } from '../attendance/entities/attendance.entity';
+import { SmsModule } from '../sms/sms.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { Attendance } from '../attendance/entities/attendance.entity';
       Homework,
       Attendance,
     ]),
+    SmsModule,
   ],
   controllers: [SuperadminController],
   providers: [SuperadminService],

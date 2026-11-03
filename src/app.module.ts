@@ -89,7 +89,12 @@ import { FeePayment } from './fees/entities/fee-payment.entity';
 import { FeeSetting } from './fees/entities/fee-setting.entity';
 import { CreateFeesManagementSystem1788400000000 } from './migrations/1788400000000-CreateFeesManagementSystem';
 import { SmsLog } from './sms/entities/sms-log.entity';
+import { SchoolSmsQuota } from './sms/entities/school-sms-quota.entity';
+import { SmsQuotaTransaction } from './sms/entities/sms-quota-transaction.entity';
+import { SmsPackage } from './sms/entities/sms-package.entity';
+import { SmsPurchase } from './sms/entities/sms-purchase.entity';
 import { CreateSmsLogsTable1788500000000 } from './migrations/1788500000000-CreateSmsLogsTable';
+import { CreateSmsQuotaSystem1788600000000 } from './migrations/1788600000000-CreateSmsQuotaSystem';
 
 @Module({
   imports: [
@@ -140,6 +145,10 @@ import { CreateSmsLogsTable1788500000000 } from './migrations/1788500000000-Crea
         FeePayment,
         FeeSetting,
         SmsLog,
+        SchoolSmsQuota,
+        SmsQuotaTransaction,
+        SmsPackage,
+        SmsPurchase,
       ],
       migrations: [
         AlterTeacherAttendanceTimeToTimestamptz1716566400000,
@@ -162,6 +171,7 @@ import { CreateSmsLogsTable1788500000000 } from './migrations/1788500000000-Crea
         CreateChatSystem1788300000000,
         CreateFeesManagementSystem1788400000000,
         CreateSmsLogsTable1788500000000,
+        CreateSmsQuotaSystem1788600000000,
       ],
       autoLoadEntities: true,
       synchronize: false,

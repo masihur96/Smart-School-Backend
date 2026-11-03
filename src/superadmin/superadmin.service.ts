@@ -18,6 +18,14 @@ import {
   CreateSchoolDto,
   UpdateSchoolDto,
 } from '../schools/dto/create-school.dto';
+import { SmsQuotaService } from '../sms/sms-quota.service';
+import { SmsService } from '../sms/sms.service';
+import { AdjustQuotaDto } from '../sms/dto/adjust-quota.dto';
+import { CreateSmsPackageDto } from '../sms/dto/create-sms-package.dto';
+import { UpdateSmsPackageDto } from '../sms/dto/update-sms-package.dto';
+import { QuerySmsTransactionsDto } from '../sms/dto/query-sms-transactions.dto';
+import { QuerySmsPurchasesDto } from '../sms/dto/query-sms-purchases.dto';
+import { SmsPurchaseStatus } from '../sms/entities/sms-purchase.entity';
 
 @Injectable()
 export class SuperadminService {
@@ -40,6 +48,8 @@ export class SuperadminService {
     private readonly homeworkRepository: Repository<Homework>,
     @InjectRepository(Attendance)
     private readonly attendanceRepository: Repository<Attendance>,
+    private readonly smsQuotaService: SmsQuotaService,
+    private readonly smsService: SmsService,
   ) {}
 
   // ─── Dashboard Stats ───────────────────────────────────────────
@@ -309,5 +319,64 @@ export class SuperadminService {
     if (!result.affected)
       throw new NotFoundException(`Attendance ${id} not found in trash`);
     return await this.attendanceRepository.findOne({ where: { id } });
+  }
+
+  // ─── Bulk SMS Management ─────────────────────────────────────
+  async getSmsOverview() {
+    const stats = await this.smsQuotaService.getGlobalOverview();
+    let gatewayBalance: any = null;
+    try {
+      gatewayBalance = await this.smsService.checkBalance();
+    } catch (e: any) {
+      gatewayBalance = { error: e.message };
+    }
+    return {
+      ...stats,
+      gatewayBalance,
+    };
+  }
+
+  async getAllSchoolsSmsQuota(page = 1, limit = 20, search?: string) {
+    return await this.smsQuotaService.getAllSchoolsQuota(page, limit, search);
+  }
+
+  async getSchoolSmsDetail(schoolId: string) {
+    return await this.smsQuotaService.getSchoolQuotaSummary(schoolId);
+  }
+
+  async adjustSchoolSmsQuota(schoolId: string, dto: AdjustQuotaDto, adminId?: string) {
+    return await this.smsQuotaService.adjustQuotaBySuperAdmin(schoolId, dto, adminId);
+  }
+
+  async toggleSchoolSmsStatus(schoolId: string, isEnabled: boolean) {
+    return await this.smsQuotaService.toggleSchoolSmsStatus(schoolId, isEnabled);
+  }
+
+  async getSmsTransactions(query: QuerySmsTransactionsDto) {
+    return await this.smsQuotaService.getTransactions(query);
+  }
+
+  async getSmsPackages() {
+    return await this.smsQuotaService.getPackages(false);
+  }
+
+  async createSmsPackage(dto: CreateSmsPackageDto) {
+    return await this.smsQuotaService.createPackage(dto);
+  }
+
+  async updateSmsPackage(id: string, dto: UpdateSmsPackageDto) {
+    return await this.smsQuotaService.updatePackage(id, dto);
+  }
+
+  async deleteSmsPackage(id: string) {
+    return await this.smsQuotaService.deletePackage(id);
+  }
+
+  async getSmsPurchases(query: QuerySmsPurchasesDto) {
+    return await this.smsQuotaService.getPurchases(query);
+  }
+
+  async updateSmsPurchaseStatus(id: string, status: SmsPurchaseStatus, adminId?: string) {
+    return await this.smsQuotaService.updatePurchaseStatus(id, status, adminId);
   }
 }
