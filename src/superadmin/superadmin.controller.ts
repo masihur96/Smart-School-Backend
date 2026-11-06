@@ -21,6 +21,7 @@ import {
   CreateSchoolDto,
   UpdateSchoolDto,
 } from '../schools/dto/create-school.dto';
+import { QuerySuperadminUsersDto } from './dto/query-superadmin-users.dto';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -74,12 +75,13 @@ export class SuperadminController {
 
   // ─── Users ────────────────────────────────────────────────────
   @Get('users')
-  @ApiOperation({ summary: 'Get all users (paginated)' })
-  async getAllUsers(
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 20,
-  ) {
-    return await this.superadminService.getAllUsers(page, limit);
+  @ApiOperation({
+    summary: 'Get all users with school info and filters',
+    description:
+      'Returns paginated users including full school details. Filterable by school, schoolId, name, search, role, and status.',
+  })
+  async getAllUsers(@Query() query: QuerySuperadminUsersDto) {
+    return await this.superadminService.getAllUsers(query);
   }
 
   // ─── Subscriptions ────────────────────────────────────────────

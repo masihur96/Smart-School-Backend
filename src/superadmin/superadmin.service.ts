@@ -26,6 +26,7 @@ import { UpdateSmsPackageDto } from '../sms/dto/update-sms-package.dto';
 import { QuerySmsTransactionsDto } from '../sms/dto/query-sms-transactions.dto';
 import { QuerySmsPurchasesDto } from '../sms/dto/query-sms-purchases.dto';
 import { SmsPurchaseStatus } from '../sms/entities/sms-purchase.entity';
+import { QuerySuperadminUsersDto } from './dto/query-superadmin-users.dto';
 
 @Injectable()
 export class SuperadminService {
@@ -96,17 +97,139 @@ export class SuperadminService {
   }
 
   // ─── User Management ───────────────────────────────────────────
-  async getAllUsers(page: number = 1, limit: number = 20) {
-    const [users, total] = await this.userRepository.findAndCount({
-      skip: (page - 1) * limit,
-      take: limit,
-      order: { createdAt: 'DESC' },
+  async getAllUsers(query: QuerySuperadminUsersDto = {}) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.max(1, Number(query.limit) || 20);
+    const skip = (page - 1) * limit;
+
+    const qb = this.userRepository.createQueryBuilder('user');
+
+    // Join school table (matches either logical schoolId or uuid)
+    qb.leftJoinAndMapOne(
+      'user.school',
+      School,
+      'school',
+      '(school.schoolId = user.schoolId OR school.id::text = user.schoolId)',
+    );
+
+    // Filter by specific schoolId
+    if (query.schoolId) {
+      const trimmedSchoolId = query.schoolId.trim();
+      qb.andWhere(
+        '(user.schoolId = :exactSchoolId OR school.schoolId = :exactSchoolId OR school.id::text = :exactSchoolId)',
+        { exactSchoolId: trimmedSchoolId },
+      );
+    }
+
+    // Filter by school (accepts ID, code, or school name)
+    if (query.school) {
+      const trimmedSchool = query.school.trim();
+      qb.andWhere(
+        '(user.schoolId = :schoolFilter OR school.schoolId = :schoolFilter OR school.id::text = :schoolFilter OR LOWER(school.name) LIKE :schoolNameFilter)',
+        {
+          schoolFilter: trimmedSchool,
+          schoolNameFilter: `%${trimmedSchool.toLowerCase()}%`,
+        },
+      );
+    }
+
+    // Filter by user name
+    if (query.name) {
+      qb.andWhere('LOWER(user.name) LIKE :nameFilter', {
+        nameFilter: `%${query.name.trim().toLowerCase()}%`,
+      });
+    }
+
+    // General search across name, email, or phone
+    if (query.search) {
+      const searchFilter = `%${query.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(user.name) LIKE :searchFilter OR LOWER(user.email) LIKE :searchFilter OR LOWER(user.phone) LIKE :searchFilter)',
+        { searchFilter },
+      );
+    }
+
+    // Filter by role
+    if (query.role) {
+      qb.andWhere('user.role = :role', { role: query.role });
+    }
+
+    // Filter by status / isActive
+    let resolvedIsActive: boolean | undefined = undefined;
+    if (query.isActive !== undefined) {
+      resolvedIsActive = Boolean(query.isActive);
+    } else if (query.status !== undefined) {
+      const normalizedStatus = query.status.trim().toLowerCase();
+      if (
+        normalizedStatus === 'active' ||
+        normalizedStatus === 'true' ||
+        normalizedStatus === '1'
+      ) {
+        resolvedIsActive = true;
+      } else if (
+        normalizedStatus === 'inactive' ||
+        normalizedStatus === 'false' ||
+        normalizedStatus === '0'
+      ) {
+        resolvedIsActive = false;
+      }
+    }
+
+    if (resolvedIsActive !== undefined) {
+      qb.andWhere('user.isActive = :isActive', { isActive: resolvedIsActive });
+    }
+
+    qb.orderBy('user.createdAt', 'DESC');
+    qb.skip(skip).take(limit);
+
+    const [users, total] = await qb.getManyAndCount();
+
+    // Fallback: in case any users have a schoolId that was not resolved by the join
+    const missingSchoolIds = [
+      ...new Set(
+        users
+          .filter((u: any) => u.schoolId && !u.school)
+          .map((u) => u.schoolId),
+      ),
+    ];
+
+    if (missingSchoolIds.length > 0) {
+      const fallbackSchools = await this.schoolRepository
+        .createQueryBuilder('fallbackSchool')
+        .where(
+          'fallbackSchool.schoolId IN (:...ids) OR fallbackSchool.id::text IN (:...ids)',
+          { ids: missingSchoolIds },
+        )
+        .getMany();
+
+      const schoolMap = new Map<string, School>();
+      for (const s of fallbackSchools) {
+        if (s.schoolId) schoolMap.set(s.schoolId, s);
+        if (s.id) schoolMap.set(s.id, s);
+      }
+
+      for (const u of users as any[]) {
+        if (u.schoolId && !u.school && schoolMap.has(u.schoolId)) {
+          u.school = schoolMap.get(u.schoolId) || null;
+        }
+      }
+    }
+
+    // Sanitize user output (remove sensitive password) and guarantee school is an object or null
+    const sanitizedUsers = users.map((user: any) => {
+      const { password, ...userWithoutPassword } = user;
+      return {
+        ...userWithoutPassword,
+        school: user.school ?? null,
+      };
     });
+
     return {
-      users,
+      users: sanitizedUsers,
       total,
       page,
-      lastPage: Math.ceil(total / limit),
+      limit,
+      lastPage: Math.ceil(total / limit) || 1,
     };
   }
 
