@@ -11,6 +11,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiSecurity } from '@nestjs/swagg
 import { Request, Response } from 'express';
 import { Public } from '../auth/decorators/public.decorator';
 import { McpAuthService } from './mcp-auth.service';
+import { McpOAuthService } from './mcp-oauth.service';
 import { McpService } from './mcp.service';
 
 @ApiTags('MCP')
@@ -19,6 +20,7 @@ import { McpService } from './mcp.service';
 export class McpController {
   constructor(
     private readonly mcpAuthService: McpAuthService,
+    private readonly mcpOAuthService: McpOAuthService,
     private readonly mcpService: McpService,
   ) {}
 
@@ -99,6 +101,11 @@ export class McpController {
     } catch (error) {
       if (error instanceof UnauthorizedException) {
         if (!res.headersSent) {
+          const issuer = this.mcpOAuthService.getIssuer(req);
+          res.setHeader(
+            'WWW-Authenticate',
+            `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource"`,
+          );
           res.status(401).json({
             jsonrpc: '2.0',
             error: {

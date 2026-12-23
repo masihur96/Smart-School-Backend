@@ -17,9 +17,11 @@ import { HomeworkModule } from '../homework/homework.module';
 import { AcademicCalendarModule } from '../academic-calendar/academic-calendar.module';
 import { LibraryModule } from '../library/library.module';
 import { McpAuthService } from './mcp-auth.service';
+import { McpOAuthService } from './mcp-oauth.service';
 import { McpToolsService } from './mcp-tools.service';
 import { McpService } from './mcp.service';
 import { McpController } from './mcp.controller';
+import { McpOAuthController, McpWellKnownController } from './mcp-oauth.controller';
 
 @Module({
   imports: [
@@ -46,8 +48,8 @@ import { McpController } from './mcp.controller';
     AcademicCalendarModule,
     LibraryModule,
   ],
-  controllers: [McpController],
-  providers: [McpAuthService, McpToolsService, McpService],
-  exports: [McpService, McpAuthService],
+  controllers: [McpController, McpOAuthController, McpWellKnownController],
+  providers: [McpAuthService, McpOAuthService, McpToolsService, McpService],
+  exports: [McpService, McpAuthService, McpOAuthService],
 })
 export class McpModule {}

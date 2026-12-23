@@ -1,7 +1,8 @@
+import { createHash } from 'crypto';
 import { INestApplication, UnauthorizedException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
+import { JwtModule, JwtService } from '@nestjs/jwt';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { School } from '../schools/entities/school.entity';
@@ -21,9 +22,11 @@ import { AcademicCalendarService } from '../academic-calendar/academic-calendar.
 import { BooksService } from '../library/books/books.service';
 import { IssuedBooksService } from '../library/issued-books/issued-books.service';
 import { McpAuthService } from './mcp-auth.service';
+import { McpOAuthService } from './mcp-oauth.service';
 import { McpToolsService } from './mcp-tools.service';
 import { McpService } from './mcp.service';
 import { McpController } from './mcp.controller';
+import { McpOAuthController, McpWellKnownController } from './mcp-oauth.controller';
 
 describe('MCP Server (Auth + Streamable HTTP)', () => {
   let app: INestApplication;
@@ -34,11 +37,16 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
     MCP_DEFAULT_SCHOOL_ID: 'school-123',
     MCP_API_KEY_ROLE: 'admin',
     JWT_SECRET: 'test-jwt-secret',
+    OAUTH_CLIENT_ID: 'smart-school-mcp-client',
+    OAUTH_CLIENT_SECRET: 'test-oauth-secret',
+    OAUTH_REDIRECT_URIS: 'https://gemini.google.com/oauth/callback',
   };
 
   const mockUsersService = {
     findById: jest.fn(),
     findByIdWithDetails: jest.fn(),
+    findByEmailOrPhone: jest.fn(),
+    validatePassword: jest.fn(),
     findAll: jest.fn(),
   };
 
@@ -52,11 +60,15 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
 
   const noopService = {};
 
+  let jwtService: JwtService;
+
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [McpController],
+      imports: [JwtModule.register({ secret: 'test-jwt-secret' })],
+      controllers: [McpController, McpOAuthController, McpWellKnownController],
       providers: [
         McpAuthService,
+        McpOAuthService,
         McpToolsService,
         McpService,
         {
@@ -66,7 +78,6 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
               mockConfig[key] ?? defaultVal,
           },
         },
-        { provide: JwtService, useValue: mockJwtService },
         { provide: UsersService, useValue: mockUsersService },
         { provide: getRepositoryToken(School), useValue: mockSchoolRepo },
         { provide: ClassesService, useValue: noopService },
@@ -88,6 +99,7 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     mcpAuthService = moduleRef.get(McpAuthService);
+    jwtService = moduleRef.get(JwtService);
   });
 
   afterAll(async () => {
@@ -100,16 +112,19 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
     expect(res.body.server).toBe('smart-school-mcp');
   });
 
-  it('POST /mcp rejects unauthenticated requests with 401', async () => {
+  it('POST /mcp rejects unauthenticated requests with 401 and WWW-Authenticate', async () => {
     const res = await request(app.getHttpServer())
       .post('/mcp')
       .send({ jsonrpc: '2.0', id: 1, method: 'initialize' })
       .expect(401);
     expect(res.body.error.code).toBe(-32001);
+    expect(res.headers['www-authenticate']).toContain(
+      '/.well-known/oauth-protected-resource',
+    );
   });
 
   it('McpAuthService authenticates valid Bearer JWT', async () => {
-    mockJwtService.verifyAsync.mockResolvedValueOnce({
+    const token = jwtService.sign({
       sub: 'user-1',
       role: UserRole.TEACHER,
       schoolId: 'school-123',
@@ -126,7 +141,7 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
     });
 
     const ctx = await mcpAuthService.authenticateRequest({
-      headers: { authorization: 'Bearer valid.jwt.token' },
+      headers: { authorization: `Bearer ${token}` },
       query: {},
     } as any);
 
@@ -137,7 +152,7 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
   });
 
   it('McpAuthService rejects deactivated JWT user', async () => {
-    mockJwtService.verifyAsync.mockResolvedValueOnce({
+    const token = jwtService.sign({
       sub: 'user-2',
       role: UserRole.STUDENT,
     });
@@ -148,7 +163,7 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
 
     await expect(
       mcpAuthService.authenticateRequest({
-        headers: { authorization: 'Bearer valid.jwt.token' },
+        headers: { authorization: `Bearer ${token}` },
         query: {},
       } as any),
     ).rejects.toThrow(UnauthorizedException);
@@ -219,5 +234,139 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
     expect(toolNames).toContain('get_fee_invoices');
     expect(toolNames).toContain('get_exams_and_marks');
     expect(toolNames).toContain('get_notices');
+  });
+
+  it('Exposes OAuth discovery metadata endpoints', async () => {
+    const pr = await request(app.getHttpServer())
+      .get('/.well-known/oauth-protected-resource')
+      .expect(200);
+    expect(pr.body.resource).toMatch(/\/mcp$/);
+    expect(Array.isArray(pr.body.authorization_servers)).toBe(true);
+
+    const as = await request(app.getHttpServer())
+      .get('/.well-known/oauth-authorization-server')
+      .expect(200);
+    expect(as.body.authorization_endpoint).toMatch(/\/oauth\/authorize$/);
+    expect(as.body.token_endpoint).toMatch(/\/oauth\/token$/);
+    expect(as.body.code_challenge_methods_supported).toEqual(['S256']);
+  });
+
+  it('Completes OAuth Authorization Code + PKCE (S256) flow and authenticates /mcp', async () => {
+    const verifier = 'my-super-secret-pkce-code-verifier-1234567890';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const redirectUri = 'https://gemini.google.com/oauth/callback';
+
+    // 1. Reject unallowlisted redirect_uri
+    await request(app.getHttpServer())
+      .get('/oauth/authorize')
+      .query({
+        response_type: 'code',
+        client_id: 'smart-school-mcp-client',
+        redirect_uri: 'https://evil.example.com/cb',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      })
+      .expect(400);
+
+    // 2. Render login form
+    const formRes = await request(app.getHttpServer())
+      .get('/oauth/authorize')
+      .query({
+        response_type: 'code',
+        client_id: 'smart-school-mcp-client',
+        redirect_uri: redirectUri,
+        state: 'xyz-state',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      })
+      .expect(200);
+    expect(formRes.text).toContain('Smart School MCP');
+
+    // 3. Submit login form
+    const activeAdmin = {
+      id: 'admin-1',
+      name: 'School Admin',
+      email: 'admin@school.edu',
+      password: 'hashed-password',
+      role: UserRole.ADMIN,
+      schoolId: 'school-123',
+      isActive: true,
+      classIds: [],
+      sectionIds: [],
+    };
+    mockUsersService.findByEmailOrPhone.mockResolvedValueOnce(activeAdmin);
+    mockUsersService.validatePassword.mockResolvedValueOnce(true);
+
+    const authSubmit = await request(app.getHttpServer())
+      .post('/oauth/authorize')
+      .type('form')
+      .send({
+        response_type: 'code',
+        client_id: 'smart-school-mcp-client',
+        redirect_uri: redirectUri,
+        state: 'xyz-state',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        identifier: 'admin@school.edu',
+        password: 'correct-password',
+      })
+      .expect(302);
+
+    const redirected = new URL(authSubmit.headers.location);
+    expect(redirected.origin + redirected.pathname).toBe(redirectUri);
+    expect(redirected.searchParams.get('state')).toBe('xyz-state');
+    const code = redirected.searchParams.get('code')!;
+    expect(code).toBeTruthy();
+
+    // 4. Exchange code for tokens with PKCE code_verifier
+    const tokenRes = await request(app.getHttpServer())
+      .post('/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+        client_id: 'smart-school-mcp-client',
+        client_secret: 'test-oauth-secret',
+        code_verifier: verifier,
+      })
+      .expect(200);
+
+    expect(tokenRes.body.token_type).toBe('Bearer');
+    expect(tokenRes.body.access_token).toBeTruthy();
+    expect(tokenRes.body.refresh_token).toBeTruthy();
+
+    // 5. Use OAuth access_token to initialize /mcp
+    mockUsersService.findById.mockResolvedValueOnce(activeAdmin);
+    const mcpInit = await request(app.getHttpServer())
+      .post('/mcp')
+      .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
+      .set('Accept', 'application/json, text/event-stream')
+      .send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'gemini-connector', version: '1.0.0' },
+        },
+      })
+      .expect(200);
+    expect(mcpInit.headers['mcp-session-id']).toBeDefined();
+
+    // 6. Refresh token flow
+    mockUsersService.findById.mockResolvedValueOnce(activeAdmin);
+    const refreshRes = await request(app.getHttpServer())
+      .post('/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'refresh_token',
+        refresh_token: tokenRes.body.refresh_token,
+        client_id: 'smart-school-mcp-client',
+        client_secret: 'test-oauth-secret',
+      })
+      .expect(200);
+    expect(refreshRes.body.access_token).toBeTruthy();
   });
 });
