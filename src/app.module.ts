@@ -83,6 +83,7 @@ import { Conversation } from './chat/entities/conversation.entity';
 import { ChatMessage } from './chat/entities/chat-message.entity';
 import { CreateChatSystem1788300000000 } from './migrations/1788300000000-CreateChatSystem';
 import { FeesModule } from './fees/fees.module';
+import { McpModule } from './mcp/mcp.module';
 import { FeeStructure } from './fees/entities/fee-structure.entity';
 import { FeeInvoice } from './fees/entities/fee-invoice.entity';
 import { FeePayment } from './fees/entities/fee-payment.entity';
@@ -212,6 +213,7 @@ import { CreateSmsQuotaSystem1788600000000 } from './migrations/1788600000000-Cr
     RequestComplaintsModule,
     ChatModule,
     FeesModule,
+    McpModule,
   ],
   controllers: [AppController],
   providers: [

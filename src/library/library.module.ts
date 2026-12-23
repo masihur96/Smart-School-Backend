@@ -13,5 +13,6 @@ import { Section } from '../sections/entities/section.entity';
   imports: [TypeOrmModule.forFeature([Book, IssuedBook, Class, Section])],
   controllers: [BooksController, IssuedBooksController],
   providers: [BooksService, IssuedBooksService],
+  exports: [BooksService, IssuedBooksService],
 })
 export class LibraryModule {}
