@@ -21,6 +21,17 @@ import { HomeworkService } from '../homework/homework.service';
 import { AcademicCalendarService } from '../academic-calendar/academic-calendar.service';
 import { BooksService } from '../library/books/books.service';
 import { IssuedBooksService } from '../library/issued-books/issued-books.service';
+import { WalletService } from '../wallet/wallet.service';
+import { TeacherService } from '../teacher/teacher.service';
+import { StudentService } from '../student/student.service';
+import { PerformanceService } from '../performance/performance.service';
+import { OnlineClassesService } from '../online-classes/online-classes.service';
+import { AcademicBooksService } from '../academic-books/academic-books.service';
+import { ChatService } from '../chat/chat.service';
+import { RequestComplaintsService } from '../request-complaints/request-complaints.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { SmsService } from '../sms/sms.service';
+import { SmsQuotaService } from '../sms/sms-quota.service';
 import { McpAuthService } from './mcp-auth.service';
 import { McpOAuthService } from './mcp-oauth.service';
 import { McpToolsService } from './mcp-tools.service';
@@ -80,19 +91,46 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
         },
         { provide: UsersService, useValue: mockUsersService },
         { provide: getRepositoryToken(School), useValue: mockSchoolRepo },
-        { provide: ClassesService, useValue: noopService },
+        {
+          provide: ClassesService,
+          useValue: {
+            create: jest.fn().mockResolvedValue({ id: 'class-1', name: 'Class 10' }),
+            findAll: jest.fn().mockResolvedValue([]),
+          },
+        },
         { provide: SectionsService, useValue: noopService },
         { provide: SubjectsService, useValue: noopService },
         { provide: DashboardService, useValue: noopService },
-        { provide: AttendanceService, useValue: noopService },
+        {
+          provide: AttendanceService,
+          useValue: {
+            submitAttendance: jest.fn().mockResolvedValue({ count: 1 }),
+          },
+        },
         { provide: FeesService, useValue: noopService },
+        { provide: WalletService, useValue: noopService },
         { provide: ExamsService, useValue: noopService },
         { provide: MarksService, useValue: noopService },
+        { provide: TeacherService, useValue: noopService },
+        { provide: StudentService, useValue: noopService },
+        { provide: PerformanceService, useValue: noopService },
         { provide: GeneralService, useValue: noopService },
         { provide: HomeworkService, useValue: noopService },
+        { provide: OnlineClassesService, useValue: noopService },
         { provide: AcademicCalendarService, useValue: noopService },
         { provide: BooksService, useValue: noopService },
         { provide: IssuedBooksService, useValue: noopService },
+        { provide: AcademicBooksService, useValue: noopService },
+        { provide: ChatService, useValue: noopService },
+        {
+          provide: RequestComplaintsService,
+          useValue: {
+            create: jest.fn().mockResolvedValue({ id: 'rc-1', title: 'Leave' }),
+          },
+        },
+        { provide: NotificationsService, useValue: noopService },
+        { provide: SmsService, useValue: noopService },
+        { provide: SmsQuotaService, useValue: noopService },
       ],
     }).compile();
 
@@ -226,14 +264,96 @@ describe('MCP Server (Auth + Streamable HTTP)', () => {
         : listRes.body;
 
     const toolNames = payload.result.tools.map((t: any) => t.name);
-    expect(toolNames).toHaveLength(14);
+    expect(toolNames.length).toBeGreaterThan(50);
+    // Zero delete tools and zero destructive annotations
+    expect(toolNames.some((n: string) => n.startsWith('delete_') || n.startsWith('remove_'))).toBe(false);
+    expect(payload.result.tools.every((t: any) => t.annotations?.destructiveHint === false)).toBe(true);
+    // Admin has read, write, and update tools
     expect(toolNames).toContain('get_school_overview');
-    expect(toolNames).toContain('search_students');
-    expect(toolNames).toContain('get_attendance_summary');
-    expect(toolNames).toContain('get_fee_statistics');
-    expect(toolNames).toContain('get_fee_invoices');
-    expect(toolNames).toContain('get_exams_and_marks');
-    expect(toolNames).toContain('get_notices');
+    expect(toolNames).toContain('create_class');
+    expect(toolNames).toContain('update_class');
+    expect(toolNames).toContain('create_user');
+    expect(toolNames).toContain('collect_fee_payment');
+    expect(toolNames).toContain('add_wallet_deposit');
+    expect(toolNames).toContain('send_sms');
+  });
+
+  it('Scopes tools by JWT role (Teacher & Student) and executes Write tools without Delete access', async () => {
+    const parseMcp = (res: any) =>
+      res.headers['content-type']?.includes('text/event-stream')
+        ? JSON.parse(
+            res.text
+              .split('\n')
+              .find((line: string) => line.startsWith('data: '))!
+              .slice(6),
+          )
+        : res.body;
+
+    const listToolsForRole = async (userId: string, role: UserRole) => {
+      mockUsersService.findById.mockResolvedValueOnce({
+        id: userId,
+        name: `${role} user`,
+        email: `${role}@school.edu`,
+        role,
+        schoolId: 'school-123',
+        isActive: true,
+        classIds: ['class-1'],
+        sectionIds: [],
+      });
+      const token = jwtService.sign({ sub: userId, role, schoolId: 'school-123' });
+      const res = await request(app.getHttpServer())
+        .post('/mcp')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Accept', 'application/json, text/event-stream')
+        .send({ jsonrpc: '2.0', id: 10, method: 'tools/list' })
+        .expect(200);
+      return parseMcp(res).result.tools;
+    };
+
+    // Teacher role
+    const teacherTools = await listToolsForRole('teacher-1', UserRole.TEACHER);
+    const teacherNames = teacherTools.map((t: any) => t.name);
+    expect(teacherNames).toContain('submit_student_attendance');
+    expect(teacherNames).toContain('submit_marks');
+    expect(teacherNames).toContain('create_homework');
+    expect(teacherNames).toContain('create_online_class');
+    expect(teacherNames).not.toContain('create_user');
+    expect(teacherNames).not.toContain('collect_fee_payment');
+    expect(teacherNames).not.toContain('send_sms');
+    expect(teacherNames.some((n: string) => n.startsWith('delete_'))).toBe(false);
+
+    // Student role
+    const studentTools = await listToolsForRole('student-1', UserRole.STUDENT);
+    const studentNames = studentTools.map((t: any) => t.name);
+    expect(studentNames).toContain('get_school_overview');
+    expect(studentNames).toContain('get_homework');
+    expect(studentNames).toContain('update_homework_student_status');
+    expect(studentNames).toContain('send_chat_message');
+    expect(studentNames).toContain('create_request_complaint');
+    expect(studentNames).toContain('get_fee_invoices');
+    expect(studentNames).not.toContain('submit_student_attendance');
+    expect(studentNames).not.toContain('submit_marks');
+    expect(studentNames).not.toContain('create_user');
+    expect(studentNames.some((n: string) => n.startsWith('delete_'))).toBe(false);
+
+    // Execute a Write tool as Admin (create_class)
+    const callRes = await request(app.getHttpServer())
+      .post('/mcp')
+      .set('X-API-Key', 'test-mcp-secret-key')
+      .set('Accept', 'application/json, text/event-stream')
+      .send({
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'create_class',
+          arguments: { name: 'Class 10' },
+        },
+      })
+      .expect(200);
+    const callPayload = parseMcp(callRes);
+    expect(callPayload.result.isError).toBeFalsy();
+    expect(callPayload.result.content[0].text).toContain('Created class');
   });
 
   it('Exposes OAuth discovery metadata endpoints', async () => {

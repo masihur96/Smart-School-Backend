@@ -28,5 +28,6 @@ import { Section } from '../sections/entities/section.entity';
   ],
   controllers: [PerformanceController],
   providers: [PerformanceService],
+  exports: [PerformanceService],
 })
 export class PerformanceModule {}

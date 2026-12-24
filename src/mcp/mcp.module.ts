@@ -16,6 +16,16 @@ import { GeneralModule } from '../general/general.module';
 import { HomeworkModule } from '../homework/homework.module';
 import { AcademicCalendarModule } from '../academic-calendar/academic-calendar.module';
 import { LibraryModule } from '../library/library.module';
+import { TeacherModule } from '../teacher/teacher.module';
+import { StudentModule } from '../student/student.module';
+import { OnlineClassesModule } from '../online-classes/online-classes.module';
+import { AcademicBooksModule } from '../academic-books/academic-books.module';
+import { WalletModule } from '../wallet/wallet.module';
+import { RequestComplaintsModule } from '../request-complaints/request-complaints.module';
+import { ChatModule } from '../chat/chat.module';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { PerformanceModule } from '../performance/performance.module';
+import { SmsModule } from '../sms/sms.module';
 import { McpAuthService } from './mcp-auth.service';
 import { McpOAuthService } from './mcp-oauth.service';
 import { McpToolsService } from './mcp-tools.service';
@@ -47,6 +57,16 @@ import { McpOAuthController, McpWellKnownController } from './mcp-oauth.controll
     HomeworkModule,
     AcademicCalendarModule,
     LibraryModule,
+    TeacherModule,
+    StudentModule,
+    OnlineClassesModule,
+    AcademicBooksModule,
+    WalletModule,
+    RequestComplaintsModule,
+    ChatModule,
+    NotificationsModule,
+    PerformanceModule,
+    SmsModule,
   ],
   controllers: [McpController, McpOAuthController, McpWellKnownController],
   providers: [McpAuthService, McpOAuthService, McpToolsService, McpService],
